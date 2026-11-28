@@ -1,5 +1,6 @@
 #if !defined(LITE_VERSION) && !defined(DISABLE_INTERPRETER)
 #include "wifi_js.h"
+#include <globals.h>
 
 #include "core/sd_functions.h"
 #include "core/wifi/wifi_common.h"
@@ -56,7 +57,10 @@ JSValue native_wifiConnect(JSContext *ctx, JSValue *this_val, int argc, JSValue 
         const char *pwd = JS_ToCString(ctx, argv[2], &psb);
         WiFi.begin(ssid, pwd);
     } else {
-        WiFi.begin(ssid);
+        // Sem senha no script: usa a senha salva no Bruce para essa rede, se houver
+        String saved = bruceConfig.getWifiPassword(String(ssid));
+        if (saved != "") WiFi.begin(ssid, saved.c_str());
+        else WiFi.begin(ssid);
     }
 
     int i = 0;
