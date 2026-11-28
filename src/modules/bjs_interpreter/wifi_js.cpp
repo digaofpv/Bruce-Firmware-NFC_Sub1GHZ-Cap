@@ -9,6 +9,8 @@
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
+#include <WiFiUdp.h>
+#include <vector>
 
 static const char *wifi_enc_types[] = {
     "OPEN",
@@ -101,6 +103,75 @@ JSValue native_wifiScan(JSContext *ctx, JSValue *this_val, int argc, JSValue *ar
     return arr;
 }
 
+// wifi.ssdp(st?: string = "roku:ecp", timeoutMs?: int = 2500): string[]
+// Descobre aparelhos na rede local por SSDP (M-SEARCH multicast) e devolve o cabecalho
+// LOCATION de cada resposta, sem repetir. Ex.: "http://192.168.0.50:8060/" para uma Roku.
+JSValue native_wifiSsdp(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
+    if (!WiFi.isConnected()) return JS_ThrowTypeError(ctx, "WIFI Not Connected");
+
+    String st = "roku:ecp";
+    if (argc > 0 && JS_IsString(ctx, argv[0])) {
+        JSCStringBuf sb;
+        const char *s = JS_ToCString(ctx, argv[0], &sb);
+        if (s && s[0]) st = String(s);
+    }
+    int timeoutMs = 2500;
+    if (argc > 1 && JS_IsNumber(ctx, argv[1])) JS_ToInt32(ctx, &timeoutMs, argv[1]);
+    if (timeoutMs < 300) timeoutMs = 300;
+    if (timeoutMs > 10000) timeoutMs = 10000;
+
+    WiFiUDP udp;
+    if (!udp.begin(1901)) return JS_ThrowTypeError(ctx, "ssdp: UDP indisponivel");
+
+    String req = "M-SEARCH * HTTP/1.1\r\n"
+                 "HOST: 239.255.255.250:1900\r\n"
+                 "MAN: \"ssdp:discover\"\r\n"
+                 "MX: 2\r\n"
+                 "ST: " + st + "\r\n\r\n";
+    IPAddress grupo(239, 255, 255, 250);
+    for (int k = 0; k < 2; k++) { // UDP pode perder pacotes: envia duas vezes
+        udp.beginPacket(grupo, 1900);
+        udp.write((const uint8_t *)req.c_str(), req.length());
+        udp.endPacket();
+        delay(50);
+    }
+
+    std::vector<String> achados;
+    char buf[512];
+    uint32_t inicio = millis();
+    while (millis() - inicio < (uint32_t)timeoutMs) {
+        int len = udp.parsePacket();
+        if (len <= 0) {
+            delay(20);
+            continue;
+        }
+        int n = udp.read(buf, sizeof(buf) - 1);
+        if (n <= 0) continue;
+        buf[n] = 0;
+        String resp(buf);
+        String baixo = resp;
+        baixo.toLowerCase();
+        int p = baixo.indexOf("location:");
+        if (p < 0) continue;
+        int fim = resp.indexOf("\r", p);
+        if (fim < 0) fim = resp.indexOf("\n", p);
+        if (fim < 0) fim = resp.length();
+        String loc = resp.substring(p + 9, fim);
+        loc.trim();
+        bool repetido = false;
+        for (auto &a : achados)
+            if (a == loc) repetido = true;
+        if (!repetido && achados.size() < 16) achados.push_back(loc);
+    }
+    udp.stop();
+
+    JSValue arr = JS_NewArray(ctx, achados.size());
+    for (uint32_t i = 0; i < achados.size(); i++) {
+        JS_SetPropertyUint32(ctx, arr, i, JS_NewString(ctx, achados[i].c_str()));
+    }
+    return arr;
+}
+
 JSValue native_wifiDisconnect(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     wifiDisconnect();
     return JS_UNDEFINED;
@@ -172,6 +243,17 @@ JSValue native_httpFetch(JSContext *ctx, JSValue *this_val, int argc, JSValue *a
         JSValue jsvMethod = JS_GetPropertyStr(ctx, argv[1], "method");
         if (!JS_IsUndefined(jsvMethod) && JS_IsString(ctx, jsvMethod)) {
             requestType = JS_ToCString(ctx, jsvMethod, &stringBuffer);
+        }
+
+        // timeout em ms (conexao e resposta). Util para respostas rapidas na rede local.
+        JSValue jsvTimeout = JS_GetPropertyStr(ctx, argv[1], "timeout");
+        if (JS_IsNumber(ctx, jsvTimeout)) {
+            int t = 0;
+            JS_ToInt32(ctx, &t, jsvTimeout);
+            if (t > 0) {
+                http.setConnectTimeout(t);
+                http.setTimeout(t);
+            }
         }
 
         JSValue jsvResponseType = JS_GetPropertyStr(ctx, argv[1], "responseType");

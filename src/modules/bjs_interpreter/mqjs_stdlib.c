@@ -519,6 +519,7 @@ static const JSPropDef js_wifi[] = {
     JS_CFUNC_DEF("connect", 3, native_wifiConnect),
     JS_CFUNC_DEF("scan", 0, native_wifiScan),
     JS_CFUNC_DEF("disconnect", 0, native_wifiDisconnect),
+    JS_CFUNC_DEF("ssdp", 2, native_wifiSsdp),
     JS_CFUNC_DEF("httpFetch", 2, native_httpFetch),
     JS_CFUNC_DEF("getMACAddress", 0, native_wifiMACAddress),
     JS_CFUNC_DEF("getIPAddress", 0, native_ipAddress),
