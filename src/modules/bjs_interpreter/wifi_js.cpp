@@ -29,7 +29,12 @@ JSValue native_wifiConnected(JSContext *ctx, JSValue *this_val, int argc, JSValu
 }
 
 JSValue native_wifiConnectDialog(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
-    bool connected = wifiConnectMenu();
+    // Dentro de um script, o menu de redes fecha na hora (loopOptions sai quando
+    // interpreter_state > 0 e o menu nao foi aberto pelo JS). Por isso, primeiro tenta
+    // conectar sem menu nas redes com senha salva no Bruce, como a conexao automatica faz.
+    if (WiFi.isConnected()) return JS_NewBool(true);
+    bool connected = wifiConnecttoKnownNet();
+    if (!connected) connected = wifiConnectMenu();
     return JS_NewBool(connected);
 }
 
