@@ -10,10 +10,14 @@ extern "C" {
 
 #include "display_js.h"
 #include "globals_js.h"
+#include <WiFi.h>
 
 // Memória do JS em placas sem PSRAM (podem ser trocadas por build flags)
 #ifndef JS_SYSTEM_RAM_RESERVE
-#define JS_SYSTEM_RAM_RESERVE 40960 // RAM mantida livre para Wi-Fi, HTTP e leitura do SD
+#define JS_SYSTEM_RAM_RESERVE 40960 // Wi-Fi desligado: RAM livre para o Wi-Fi ligar depois, HTTP e SD
+#endif
+#ifndef JS_SYSTEM_RAM_RESERVE_WIFI_ON
+#define JS_SYSTEM_RAM_RESERVE_WIFI_ON 20480 // Wi-Fi ja ligado: so HTTP e leitura do SD
 #endif
 #ifndef JS_MAX_HEAP_NO_PSRAM
 #define JS_MAX_HEAP_NO_PSRAM 49152 // teto do heap do JS
@@ -46,8 +50,11 @@ void interpreterHandler(void *pvParameters) {
         // (max_alloc - 8192) e sobravam poucos KB para o sistema. Com o Wi-Fi ligado, isso
         // fazia faltar memória para HTTP e para ler arquivos do SD. Agora reservamos RAM
         // para o sistema e limitamos o heap do JS.
-        if (max_alloc > JS_SYSTEM_RAM_RESERVE + JS_MIN_HEAP_NO_PSRAM) {
-            mem_size = max_alloc - JS_SYSTEM_RAM_RESERVE;
+        // O mquickjs usa o mesmo bloco para heap e pilha: heap pequeno demais da "stack overflow".
+        // Se o Wi-Fi ja esta ligado, a memoria dele ja foi alocada e a reserva pode ser menor.
+        size_t reserve = (WiFi.getMode() != WIFI_MODE_NULL) ? JS_SYSTEM_RAM_RESERVE_WIFI_ON : JS_SYSTEM_RAM_RESERVE;
+        if (max_alloc > reserve + JS_MIN_HEAP_NO_PSRAM) {
+            mem_size = max_alloc - reserve;
         } else {
             mem_size = max_alloc / 2; // pouca RAM: divide meio a meio
         }
@@ -95,6 +102,9 @@ void interpreterHandler(void *pvParameters) {
     JS_SetPropertyStr(ctx, global, "BRUCE_VERSION", JS_NewString(ctx, BRUCE_VERSION));
     JS_SetPropertyStr(ctx, global, "BRUCE_PRICOLOR", JS_NewInt32(ctx, bruceConfig.priColor));
     JS_SetPropertyStr(ctx, global, "BRUCE_SECCOLOR", JS_NewInt32(ctx, bruceConfig.secColor));
+    // Diagnostico de memoria para os scripts
+    JS_SetPropertyStr(ctx, global, "JS_HEAP_SIZE", JS_NewInt32(ctx, (int32_t)mem_size));
+    JS_SetPropertyStr(ctx, global, "JS_MAX_ALLOC_AT_START", JS_NewInt32(ctx, (int32_t)max_alloc));
     JS_SetPropertyStr(ctx, global, "BRUCE_BGCOLOR", JS_NewInt32(ctx, bruceConfig.bgColor));
 
     JS_SetPropertyStr(ctx, global, "HIGH", JS_NewInt32(ctx, HIGH));
