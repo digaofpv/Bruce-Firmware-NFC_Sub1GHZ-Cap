@@ -11,6 +11,17 @@ extern "C" {
 #include "display_js.h"
 #include "globals_js.h"
 
+// Memória do JS em placas sem PSRAM (podem ser trocadas por build flags)
+#ifndef JS_SYSTEM_RAM_RESERVE
+#define JS_SYSTEM_RAM_RESERVE 40960 // RAM mantida livre para Wi-Fi, HTTP e leitura do SD
+#endif
+#ifndef JS_MAX_HEAP_NO_PSRAM
+#define JS_MAX_HEAP_NO_PSRAM 49152 // teto do heap do JS
+#endif
+#ifndef JS_MIN_HEAP_NO_PSRAM
+#define JS_MIN_HEAP_NO_PSRAM 16384
+#endif
+
 char *script = NULL;
 char *scriptDirpath = NULL;
 char *scriptName = NULL;
@@ -30,7 +41,18 @@ void interpreterHandler(void *pvParameters) {
 
     size_t max_alloc = psramAvailable ? ESP.getMaxAllocPsram() : ESP.getMaxAllocHeap();
     size_t mem_size;
-    if (max_alloc < 150000) {
+    if (!psramAvailable) {
+        // Sem PSRAM (ex.: Cardputer): antes o JS ficava com quase todo o maior bloco livre
+        // (max_alloc - 8192) e sobravam poucos KB para o sistema. Com o Wi-Fi ligado, isso
+        // fazia faltar memória para HTTP e para ler arquivos do SD. Agora reservamos RAM
+        // para o sistema e limitamos o heap do JS.
+        if (max_alloc > JS_SYSTEM_RAM_RESERVE + JS_MIN_HEAP_NO_PSRAM) {
+            mem_size = max_alloc - JS_SYSTEM_RAM_RESERVE;
+        } else {
+            mem_size = max_alloc / 2; // pouca RAM: divide meio a meio
+        }
+        if (mem_size > JS_MAX_HEAP_NO_PSRAM) mem_size = JS_MAX_HEAP_NO_PSRAM;
+    } else if (max_alloc < 150000) {
         mem_size = (max_alloc / 2 < 65536) ? max_alloc - 8192 : 65536;
     } else if (psramAvailable && max_alloc > 1000000) {
         // PSRAM available with plenty of space: allocate up to 512KB for large scripts
